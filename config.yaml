@@ -1,0 +1,47 @@
+# JARVIS configuration — everything runs locally on this Mac.
+
+assistant:
+  name: "Jarvis"
+  user_title: "sir"            # how JARVIS addresses you
+  greeting: "नमस्ते सर! मैं तैयार हूँ, जब भी ज़रूरत हो बस Hey Jarvis बोलिए।"
+  follow_up: true              # after answering, keep listening briefly for a follow-up (no wake word needed)
+  follow_up_seconds: 5
+
+wake:
+  model: "hey_jarvis"          # openWakeWord pretrained model — say "Hey Jarvis"
+  threshold: 0.4               # raise (e.g. 0.6) if it triggers by accident, lower if it misses you
+  backup_spotter: true         # also listen for "Jarvis" with a speech model (handles Indian accents)
+  backup_model: "base.en"
+
+stt:
+  model: "small"               # multilingual (English + Hindi). base = faster but weaker Hindi
+  languages: ["en", "hi"]      # JARVIS picks whichever of these you speak
+  beam_size: 1                 # 1 = fastest (~2s per sentence). 3 = slightly more accurate, slower
+  device: "mps"                # Apple GPU (about 2x faster); falls back to cpu automatically
+  vad_aggressiveness: 2        # 0-3, higher filters more background noise
+  start_timeout: 6             # seconds to wait for you to start speaking
+  silence_ms: 700              # this much silence ends your sentence
+  max_seconds: 15
+
+llm:
+  model: "gemma3:4b"           # one offline model for everything (good English + Hindi)
+  temperature: 0.4
+  keep_alive: "30m"            # how long Ollama keeps the model in memory
+  history_turns: 6
+
+tts:
+  engine: "edge"               # edge = very human Indian voice (needs internet) | kokoro = fully offline
+  edge_voice_en: "hi-IN-SwaraNeural"   # also try: en-IN-NeerjaNeural, en-IN-NeerjaExpressiveNeural
+  edge_voice_hi: "hi-IN-SwaraNeural"
+  edge_rate: "+6%"             # natural conversational pace
+  edge_pitch: "+0Hz"
+  # offline voice (used automatically when there's no internet)
+  model_path: "~/.jarvis/models/kokoro-v1.0.int8.onnx"
+  voices_path: "~/.jarvis/models/voices-v1.0.bin"
+  voice: "hf_beta"             # Indian female (speaks English + Hindi). Others: hf_alpha, bf_emma, bm_george
+  lang: "en-us"                # accent rules for English text; Hindi text is detected automatically
+  speed: 1.0
+  fallback_voice: "Tara"       # macOS `say` voice if Kokoro isn't available
+
+ui:
+  orb: true                    # floating Siri-style orb showing JARVIS's state (click it to talk)
