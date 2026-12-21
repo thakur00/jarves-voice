@@ -3,7 +3,7 @@
 engine "edge":   Microsoft's natural Indian neural voices (needs internet; free, no key).
                  Falls back to Kokoro automatically when offline.
 engine "kokoro": fully offline neural voice.
-Last resort: the macOS `say` command.
+Last resort: the built-in system voice (macOS `say`, or Windows speech).
 """
 import asyncio
 import concurrent.futures
@@ -20,6 +20,7 @@ log = logging.getLogger("jarvis.tts")
 DEVANAGARI = re.compile(r"[\u0900-\u097F]")
 SR = 24000        # online voice sample rate
 FADE = SR // 100  # 10 ms fade-in
+NO_WINDOW = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
 
 
 def _sentences(text):
@@ -45,6 +46,27 @@ def _speakable(text):
     if hindi:  # keep Hindi sentences Hindi so the accent doesn't switch mid-sentence
         text = re.sub(r"\bsir\b", "सर", text, flags=re.I)
     return re.sub(r"\s+", " ", text).strip().lstrip(",;: ").strip()
+
+
+WIN_SAY = r"""
+[Console]::InputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$want = if ($env:JARVIS_HINDI) { 'hi-IN' } else { 'en-IN' }
+$v = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -eq $want } | Select-Object -First 1
+if ($v) { $s.SelectVoice($v.VoiceInfo.Name) } else { $s.SelectVoiceByHints('Female') }
+$s.Speak([Console]::In.ReadToEnd())
+"""
+
+
+def _windows_say(text, hindi=False):
+    """Windows' own offline voice (Heera = Indian English, Kalpana = Hindi, if installed)."""
+    env = dict(os.environ, JARVIS_HINDI="1" if hindi else "")
+    p = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", WIN_SAY],
+                         stdin=subprocess.PIPE, env=env, **NO_WINDOW)
+    p.stdin.write(text.encode("utf-8"))
+    p.stdin.close()
+    return p
 
 
 class Speaker:
@@ -123,7 +145,7 @@ class Speaker:
                 dec = subprocess.Popen(
                     ["ffmpeg", "-loglevel", "error", "-probesize", "32", "-analyzeduration", "0",
                      "-fflags", "nobuffer", "-f", "mp3", "-i", "pipe:0", "-f", "f32le", "-ac", "1", "-ar", str(SR),
-                     "pipe:1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                     "pipe:1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **NO_WINDOW)
                 self.dec = dec
                 error = []
 
@@ -216,9 +238,12 @@ class Speaker:
             return
         except Exception as e:  # noqa: BLE001
             log.warning("offline neural voice failed, using macOS voice: %s", e)
-        voice = "Lekha" if DEVANAGARI.search(text) else self.cfg.get("fallback_voice", "Tara")
         self.playing.set()
-        self.proc = subprocess.Popen(["say", "-v", voice, text])
+        if sys.platform == "win32":
+            self.proc = _windows_say(text, hindi=bool(DEVANAGARI.search(text)))
+        else:
+            voice = "Lekha" if DEVANAGARI.search(text) else self.cfg.get("fallback_voice", "Tara")
+            self.proc = subprocess.Popen(["say", "-v", voice, text])
         self.proc.wait()
         self.proc = None
 

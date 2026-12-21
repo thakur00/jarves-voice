@@ -1,0 +1,12 @@
+# Add-on for laptops with an NVIDIA graphics card (needs a recent NVIDIA driver; Docker Desktop
+# passes the GPU through WSL 2 automatically). Use together with docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+services:
+  brain:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

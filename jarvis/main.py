@@ -32,7 +32,18 @@ YES = re.compile(r"\b(yes|yeah|yep|sure|ok|okay|do it|go ahead|confirm|affirmati
 NO = re.compile(r"\b(no|don'?t|cancel|stop|nahi|mat)\b|नहीं|मत|रुको", re.I)
 
 
+WIN_SOUNDS = {"Tink": "Speech On", "Pop": "Speech On", "Bottle": "Speech Off", "Morse": "Windows Navigation Start"}
+
+
 def chime(sound="Tink"):
+    if sys.platform == "win32":
+        import winsound
+        path = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media", WIN_SOUNDS.get(sound, "Speech On") + ".wav")
+        try:
+            winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        except RuntimeError:
+            winsound.MessageBeep()
+        return
     subprocess.Popen(["afplay", f"/System/Library/Sounds/{sound}.aiff"])
 
 
@@ -240,13 +251,14 @@ def main():
     ap.add_argument("--speak", action="store_true", help="in text mode, also speak replies")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
-    sys.stdout.reconfigure(line_buffering=True)
+    sys.stdout.reconfigure(line_buffering=True, encoding="utf-8", errors="replace")  # Hindi on Windows consoles
     setup_logging(args.verbose)
     # record a stack trace in the log if the process ever crashes hard
-    crash_log = open(os.path.expanduser("~/.jarvis/logs/crash.log"), "a")
+    crash_log = open(os.path.expanduser("~/.jarvis/logs/crash.log"), "a", encoding="utf-8")
     faulthandler.enable(file=crash_log, all_threads=True)
-    for sig in (signal.SIGTRAP, signal.SIGUSR1):
-        faulthandler.register(sig, file=crash_log, all_threads=True, chain=True)
+    for name in ("SIGTRAP", "SIGUSR1"):  # not on Windows
+        if hasattr(signal, name):
+            faulthandler.register(getattr(signal, name), file=crash_log, all_threads=True, chain=True)
     cfg = load_config()
     if os.environ.get("JARVIS_RESTARTED"):
         cfg["assistant"]["greeting"] = ""  # restarted after a crash: come back quietly

@@ -4,12 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "==> Homebrew packages"
-brew install python@3.12 ollama portaudio brightness blueutil
+brew install python@3.12 python-tk@3.12 ollama portaudio ffmpeg brightness blueutil
 
-echo "==> Starting Ollama and downloading the brain (qwen2.5:3b, ~1.9 GB)"
+echo "==> Starting Ollama and downloading the brain (gemma3:4b, ~3.3 GB)"
 brew services start ollama
 sleep 3
-ollama pull qwen2.5:3b
+ollama pull gemma3:4b
 
 echo "==> Python environment"
 [ -d .venv ] || /opt/homebrew/bin/python3.12 -m venv .venv
@@ -27,7 +27,8 @@ echo "==> Pre-downloading wake word and speech models (so JARVIS works offline a
 import openwakeword
 openwakeword.utils.download_models(["hey_jarvis"])
 from faster_whisper import WhisperModel
-WhisperModel("base.en", device="cpu", compute_type="int8")
+for name in ("small", "base.en"):
+    WhisperModel(name, device="cpu", compute_type="int8")
 print("models ready")
 PY
 

@@ -1,0 +1,22 @@
+# JARVIS's offline AI brain (Ollama + Gemma 3 4B) in Docker.
+#
+#   docker compose up -d --build      first time (downloads ~3.3 GB once, then works offline)
+#   docker compose up -d              afterwards (or just run jarvis.bat, it does this for you)
+#   docker compose down               stop it and free the memory
+#
+# NVIDIA graphics card? Much faster replies:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+#
+# JARVIS itself runs directly on Windows (it needs your microphone, speakers and desktop),
+# and talks to this container at http://localhost:11434.
+services:
+  brain:
+    build:
+      context: ./docker
+      args:
+        MODEL: gemma3:4b
+    image: jarvis-brain:gemma3-4b
+    container_name: jarvis-brain
+    ports:
+      - "127.0.0.1:11434:11434"   # reachable from this computer only
+    restart: unless-stopped

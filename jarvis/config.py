@@ -10,7 +10,7 @@ HOME_DIR = os.path.expanduser("~/.jarvis")
 
 def load_config(path=None):
     path = path or os.path.join(ROOT, "config.yaml")
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
@@ -20,7 +20,8 @@ def setup_logging(verbose=False):
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     root = logging.getLogger()
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
-    fh = RotatingFileHandler(os.path.join(log_dir, "jarvis.log"), maxBytes=2_000_000, backupCount=3)
+    fh = RotatingFileHandler(os.path.join(log_dir, "jarvis.log"), maxBytes=2_000_000, backupCount=3,
+                             encoding="utf-8")
     fh.setFormatter(fmt)
     root.addHandler(fh)
     sh = logging.StreamHandler()

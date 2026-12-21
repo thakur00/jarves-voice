@@ -1,6 +1,6 @@
-# J.A.R.V.I.S. — offline voice assistant for macOS
+# J.A.R.V.I.S. — offline voice assistant for macOS and Windows
 
-Say **"Hey Jarvis"**, then talk. JARVIS controls your Mac and answers in a natural Indian female voice.
+Say **"Hey Jarvis"**, then talk. JARVIS controls your Mac or Windows laptop and answers in a natural Indian female voice.
 It understands English and Hindi. Hearing, thinking and laptop control all run **locally**: no cloud AI, no API keys.
 The only online part is the voice: Microsoft's free Indian neural voice (Swara), which sounds very human. Without
 internet JARVIS switches automatically to an offline voice (Kokoro). Web searches, weather and news also need internet.
@@ -12,7 +12,7 @@ internet JARVIS switches automatically to an offline voice (Kokoro). Web searche
         ──► run the action on your Mac ──► Swara voice speaks (Kokoro when offline)
 ```
 
-## Install (one time)
+## Install on macOS (one time)
 
 ```bash
 cd ~/voice-command
@@ -41,6 +41,52 @@ macOS asks for these the first time JARVIS needs them. Click **Allow/OK**. They'
 | Screen Recording | screenshots |
 
 Permissions belong to the app you launch JARVIS from (Terminal, iTerm or VS Code).
+
+## Windows 10/11 (x86-64 laptops)
+
+JARVIS runs directly on Windows, because it needs your microphone, speakers and desktop. Only the AI brain
+(Ollama + Gemma) runs in **Docker**. Everything you can say works the same, in English and Hindi.
+
+**You need:** Windows 10/11 64-bit, 8 GB RAM (16 GB recommended), about 10 GB of free disk, and
+[Docker Desktop](https://www.docker.com/products/docker-desktop/) (installing it sets up WSL 2; restart afterwards
+and open Docker Desktop once).
+
+1. Copy or clone this folder to the laptop, e.g. `git clone https://github.com/thakur00/jarves-voice.git`
+2. Double-click **`install-windows.bat`**. It installs Python 3.12, ffmpeg and the packages, downloads the voice
+   and speech models, and builds the AI brain in Docker (a one-time ~3.3 GB download; offline afterwards).
+   To also start JARVIS at login, run `install-windows.bat -Autostart` instead.
+3. Double-click **`jarvis.bat`**. It starts the Docker brain if needed, then JARVIS. The orb appears at the bottom right.
+
+Brain only, by hand:
+
+```powershell
+docker compose up -d --build                                                   # CPU (any laptop)
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build   # NVIDIA GPU: much faster
+docker compose down                                                            # stop it and free the memory
+```
+
+**How the Mac features map to Windows**
+
+| Ability | Windows version |
+|---|---|
+| Open / close apps | Start-menu apps (desktop and Store apps); closes politely so you can still save |
+| Volume, brightness | Windows audio; laptop screen brightness (most external monitors don't allow it) |
+| Wi-Fi, Bluetooth, dark mode | Windows radio and theme settings (no admin needed) |
+| Lock, sleep, restart, shut down | Same, with a spoken yes/no for everything except lock |
+| Reminders | Windows notifications scheduled in Task Scheduler (appear even if JARVIS is closed), listed in `Documents\JARVIS Notes\Reminders.txt` |
+| Notes | Text files in `Documents\JARVIS Notes` |
+| Calendar | Opens the event in your calendar app (Outlook or Calendar), ready to save |
+| Find / move / delete files | Windows Search index; deletes go to the Recycle Bin |
+| Music | Media keys for Spotify, browsers and any player; "play <song>" searches Spotify or YouTube |
+| Terminal commands | PowerShell, always asks first; destructive commands are blocked |
+| Offline voice | Kokoro, then the built-in Windows voice (Heera / Kalpana if installed) |
+
+**Troubleshooting**
+- *Can't hear you:* Settings → Privacy & security → Microphone → turn on "Let desktop apps access your microphone".
+- *"My thinking engine isn't running":* open Docker Desktop and wait until it says running.
+- *Slow replies:* Docker's Linux VM (WSL 2) gets half your RAM by default; the brain needs about 4 GB of it.
+  On an 8 GB laptop close heavy apps. An NVIDIA GPU (see above) makes replies several times faster.
+- Speech-to-text uses an NVIDIA GPU automatically if there is one, otherwise the CPU (`stt.device: auto`).
 
 ## The orb
 A floating, Siri-style orb sits in the bottom-right corner and shows what JARVIS is doing:
@@ -100,10 +146,11 @@ If JARVIS ever crashes, `jarvis.sh` restarts it automatically.
 - **Different voice:** `tts.voice`, e.g. `bm_lewis`, `bm_daniel`, `am_michael`.
 - **Voice:** `tts.edge_voice_en` / `edge_voice_hi` (e.g. `en-IN-NeerjaExpressiveNeural`), or `tts.engine: kokoro` for fully offline.
 - **Speed:** JARVIS shares 8 GB of memory with your other apps. Closing heavy apps (extra browsers, Slack, WhatsApp) makes replies faster.
-- **Smarter brain:** with 16 GB+ RAM, try `ollama pull gemma3:12b` and set `llm.model: gemma3:12b`.
+- **Smarter brain:** with 16 GB+ RAM, try `ollama pull gemma3:12b` and set `llm.model: gemma3:12b`
+  (Windows/Docker: change `MODEL` in `docker-compose.yml`, then `docker compose up -d --build`).
 
 ## Add your own ability
-Add a function to any file in `jarvis/tools/`:
+Add a function to any file in `jarvis/tools/` (macOS: `system.py` etc.; Windows: the `win_*.py` files):
 
 ```python
 @tool("Open my daily standup doc.")
@@ -120,5 +167,8 @@ jarvis/main.py      main loop (wake → listen → think → speak, interrupt, f
 jarvis/wake.py      "Hey Jarvis" detector          jarvis/stt.py    Whisper speech-to-text
 jarvis/audio.py     microphone + end-of-speech      jarvis/tts.py    voice
 jarvis/router.py    instant regex commands          jarvis/brain.py  local LLM + tool calling
-jarvis/tools/       system, web_media, files, terminal, productivity
+jarvis/tools/       macOS: system, web_media, files, terminal, productivity
+                    Windows: win_system, win_web_media, win_files, win_terminal, win_productivity
+jarvis/orb.py       orb window (macOS)              jarvis/orb_win.py  orb window (Windows)
+jarvis/winapi.py    Windows helpers                 docker/            the AI brain image (Windows)
 ```

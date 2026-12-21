@@ -13,6 +13,7 @@ import re
 
 from . import hindi, phrases, router, tools
 from .config import load_config
+from .utils import IS_WIN, clock
 
 log = logging.getLogger("jarvis.brain")
 
@@ -33,7 +34,7 @@ LANGUAGE: reply in the language of the user's message.
 Actions on the computer are done by a separate system; never claim you did something unless the message
 says it was done."""
 
-ACT_PROMPT = """You turn a user's request (English, Hindi or Hinglish) into actions on their Mac.
+ACT_PROMPT = """You turn a user's request (English, Hindi or Hinglish) into actions on their computer.
 Output JSON: {{"actions": [{{"tool": "<tool name>", "args": {{...}}}}, ...]}} in the order they should happen.
 If the request is only a question, a fact, chit-chat, feelings or a joke, output {{"actions": []}}.
 Keep names, search queries and texts as the user said them. For reminder/event times copy the user's own words
@@ -121,6 +122,8 @@ class Brain:
                 "type": "object", "required": ["tool", "args"],
                 "properties": {"tool": {"type": "string", "enum": list(tools.TOOLS)}, "args": {"type": "object"}}}}}}
         self.history = []
+        import ollama  # address: config llm.host, else OLLAMA_HOST, else localhost (also where Docker publishes it)
+        self.client = ollama.Client(host=self.llm.get("host") or None)
 
     def _remember(self, user, reply):
         self.history += [{"role": "user", "content": user}, {"role": "assistant", "content": reply}]
@@ -155,18 +158,17 @@ class Brain:
     # ------------------------------------------------------------ model calls
     def _talk(self, text, lang, facts=()):
         """Stream a spoken reply: the first sentence as soon as it's written, then the rest in one piece."""
-        import ollama
-
         hint = "Just talk."
         if facts:
             hint += " Answer using this information from the computer: " + " | ".join(facts)
         hint += " Reply in easy spoken Hindi (Devanagari)." if lang == "hi" else " Reply in English."
-        now = dt.datetime.now().strftime("%A %d %B %Y, %-I:%M %p")
+        now = dt.datetime.now()
+        now = f"{now:%A %d %B %Y}, {clock(now)}"
         msgs = [{"role": "system", "content": self.system}] + self.history
         msgs.append({"role": "user", "content": f"{text}\n\n[{now}. {hint}]"})
         sent_any = False
         try:
-            stream = ollama.chat(model=self.llm["model"], messages=msgs, stream=True,
+            stream = self.client.chat(model=self.llm["model"], messages=msgs, stream=True,
                                  keep_alive=self.llm.get("keep_alive", "30m"),
                                  options={"temperature": self.llm.get("temperature", 0.4), "num_ctx": 4096,
                                           "num_predict": 120})
@@ -194,15 +196,13 @@ class Brain:
 
     def _plan(self, text):
         """Ask the model which tools to run. Structured output guarantees valid JSON in our format."""
-        import ollama
-
         msgs = [{"role": "system", "content": self.act_system}]
         last = [m for m in self.history if m["role"] == "user"][-1:]  # context for "close it", "do that again"
         if last:
             msgs.append({"role": "user", "content": "(previous request, for context only) " + last[0]["content"]})
             msgs.append({"role": "assistant", "content": '{"actions": []}'})
         msgs.append({"role": "user", "content": text})
-        r = ollama.chat(model=self.llm["model"], messages=msgs, format=self.act_schema,
+        r = self.client.chat(model=self.llm["model"], messages=msgs, format=self.act_schema,
                         keep_alive=self.llm.get("keep_alive", "30m"),
                         options={"temperature": 0, "num_ctx": 4096, "num_predict": 250})
         return _parse_calls(r.message.content)
@@ -248,6 +248,8 @@ class Brain:
     def _offline(err, lang):
         log.error("ollama failed: %s", err)
         if "connect" in str(err).lower():
+            if IS_WIN:
+                return "My thinking engine isn't running. Please start Docker Desktop, then run: docker compose up -d."
             return "My thinking engine isn't running. Please start Ollama with: brew services start ollama."
         return "माफ़ कीजिए, कुछ गड़बड़ हो गई।" if lang == "hi" else "Sorry, something went wrong while thinking."
 

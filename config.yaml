@@ -17,7 +17,7 @@ stt:
   model: "small"               # multilingual (English + Hindi). base = faster but weaker Hindi
   languages: ["en", "hi"]      # JARVIS picks whichever of these you speak
   beam_size: 1                 # 1 = fastest (~2s per sentence). 3 = slightly more accurate, slower
-  device: "mps"                # Apple GPU (about 2x faster); falls back to cpu automatically
+  device: "auto"               # auto = Apple GPU on Mac, NVIDIA GPU on Windows if present, else CPU
   vad_aggressiveness: 2        # 0-3, higher filters more background noise
   start_timeout: 6             # seconds to wait for you to start speaking
   silence_ms: 700              # this much silence ends your sentence
@@ -28,6 +28,7 @@ llm:
   temperature: 0.4
   keep_alive: "30m"            # how long Ollama keeps the model in memory
   history_turns: 6
+  host: ""                     # empty = http://localhost:11434 (native Ollama on Mac, Docker on Windows)
 
 tts:
   engine: "edge"               # edge = very human Indian voice (needs internet) | kokoro = fully offline

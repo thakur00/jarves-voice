@@ -1,6 +1,7 @@
 """Tool registry: every laptop ability is a plain Python function exposed to the LLM."""
 import logging
 import subprocess
+import sys
 
 log = logging.getLogger("jarvis.tools")
 
@@ -93,6 +94,8 @@ def call(name, args=None):
         result = t["fn"](**clean)
     except subprocess.TimeoutExpired:
         log.warning("tool %s timed out", name)
+        if sys.platform == "win32":
+            return "That took too long. Windows may be showing a pop-up; please check it, then ask me again."
         return ("That took too long. macOS may be showing a permission pop-up; please click Allow or OK, "
                 "then ask me again.")
     except TypeError as e:

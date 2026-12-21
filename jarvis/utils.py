@@ -1,11 +1,27 @@
 import datetime as dt
 import re
 import subprocess
+import sys
+
+IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
 
 
-def run(cmd, timeout=15, check=False):
+def clock(d):
+    """'6:05 PM' (no leading zero, works on every OS)."""
+    return d.strftime("%I:%M %p").lstrip("0")
+
+
+def day_name(d, year=False):
+    """'Monday, December 21' (+ ', 2026')."""
+    return f"{d:%A, %B} {d.day}" + (f", {d.year}" if year else "")
+
+
+def run(cmd, timeout=15, check=False, input=None):
     """Run a command (list) and return its stripped stdout. Raises on failure if check=True."""
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    extra = {"creationflags": 0x08000000} if IS_WIN else {}  # CREATE_NO_WINDOW: no console flashing up
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=input,
+                       encoding="utf-8", errors="replace", **extra)
     if check and p.returncode != 0:
         raise RuntimeError((p.stderr or p.stdout).strip() or f"{cmd[0]} failed")
     return p.stdout.strip()
@@ -116,4 +132,4 @@ def parse_when(text, now=None):
 
 
 def say_time(d):
-    return d.strftime("%-I:%M %p").replace(":00 ", " ")
+    return clock(d).replace(":00 ", " ")

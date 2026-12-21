@@ -1,10 +1,24 @@
+# Works on macOS and Windows: pip installs only what your system needs.
 openwakeword>=0.6
 faster-whisper>=1.0
 kokoro-onnx>=0.4
 ollama>=0.4
+edge-tts>=7.0
 sounddevice
 soundfile
 numpy
 webrtcvad-wheels
 pyyaml
 setuptools<81
+
+# macOS: native orb window
+pyobjc-framework-Cocoa; sys_platform == "darwin"
+pyobjc-framework-Quartz; sys_platform == "darwin"
+
+# Windows: volume, brightness, recycle bin, screenshots, closing apps
+pycaw; sys_platform == "win32"
+comtypes; sys_platform == "win32"
+screen-brightness-control; sys_platform == "win32"
+Send2Trash; sys_platform == "win32"
+Pillow; sys_platform == "win32"
+psutil; sys_platform == "win32"

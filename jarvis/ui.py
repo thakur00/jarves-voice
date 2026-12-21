@@ -17,8 +17,9 @@ class OrbClient:
         if not enabled:
             return
         try:
-            self.proc = subprocess.Popen([sys.executable, "-m", "jarvis.orb"], stdin=subprocess.PIPE,
-                                         stdout=subprocess.PIPE, text=True, bufsize=1)
+            module = "jarvis.orb_win" if sys.platform == "win32" else "jarvis.orb"
+            self.proc = subprocess.Popen([sys.executable, "-m", module], stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, text=True, bufsize=1, encoding="utf-8")
             threading.Thread(target=self._read, daemon=True).start()
         except Exception as e:  # noqa: BLE001
             log.warning("orb unavailable: %s", e)

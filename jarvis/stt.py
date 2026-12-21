@@ -1,6 +1,8 @@
 """Speech-to-text with faster-whisper, fully offline after the first model download."""
 import logging
+import platform
 import re
+import sys
 
 import numpy as np
 
@@ -19,7 +21,22 @@ PROMPTS = {
 class Transcriber:
     def __init__(self, cfg):
         self.cfg = cfg
-        self._load(cfg.get("device", "cpu"))
+        self._load(self._pick_device(cfg.get("device", "auto")))
+
+    @staticmethod
+    def _pick_device(device):
+        """auto: Apple GPU on a Mac, NVIDIA GPU on Windows/Linux if there is one, otherwise the CPU."""
+        if device != "auto":
+            return device
+        if sys.platform == "darwin" and platform.machine() == "arm64":
+            return "mps"
+        try:
+            import ctranslate2
+            if ctranslate2.get_cuda_device_count() > 0:
+                return "cuda"
+        except Exception:  # noqa: BLE001
+            pass
+        return "cpu"
 
     def _load(self, device):
         from faster_whisper import WhisperModel
