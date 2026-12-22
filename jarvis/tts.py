@@ -11,9 +11,11 @@ import logging
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
+import time
 
 log = logging.getLogger("jarvis.tts")
 
@@ -81,7 +83,8 @@ class Speaker:
         self._kokoro_engine = None
         self.engine = cfg.get("engine", "kokoro")
         self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
-        self.edge_ok = self.engine == "edge"
+        self._active = set()  # stop flags of utterances in progress
+        self.edge_ok = self._edge_possible()
         if self.engine != "edge":
             self._load_kokoro()  # online voice users only load the offline voice if it's needed (saves memory)
 
@@ -194,7 +197,9 @@ class Speaker:
                 self.dec = None
                 if error and played == 0 and not self.stop_event.is_set():
                     raise error[0]
-            if not self.stop_event.is_set():
+            if self.stop_event.is_set():
+                out.abort()  # interrupted: cut the sound now (from this same thread)
+            else:
                 out.write(np.zeros((SR // 8, 1), np.float32))  # let the last word ring out
         self.out = None
 
@@ -229,8 +234,21 @@ class Speaker:
             if i + 1 < len(sentences):  # make the next sentence while this one plays
                 pending = self.pool.submit(gen, sentences[i + 1])
             self.playing.set()
-            sd.play(samples, sr)
-            sd.wait()
+            self._play_pcm(samples, sr)
+
+    def _play_pcm(self, samples, sr):
+        """Play audio in ~50 ms chunks, checking for stop between chunks (all in the calling thread)."""
+        import numpy as np
+        import sounddevice as sd
+
+        samples = np.asarray(samples, np.float32).reshape(-1, 1)
+        step = sr // 20
+        with sd.OutputStream(samplerate=sr, channels=1, dtype="float32", latency="low") as out:
+            for i in range(0, len(samples), step):
+                if self.stop_event.is_set():
+                    out.abort()
+                    return
+                out.write(samples[i:i + step])
 
     def _play_fallback(self, text):
         try:
@@ -250,10 +268,21 @@ class Speaker:
     def _online_failed(self, e):
         log.warning("online voice unavailable (%s), using offline voice", e)
         self.edge_ok = False
-        threading.Timer(60, self._retry_edge).start()  # try online again in a minute
+        t = threading.Timer(60, self._retry_edge)  # try online again in a minute
+        t.daemon = True  # never keeps JARVIS from quitting
+        t.start()
 
     def _retry_edge(self):
-        self.edge_ok = self.engine == "edge"
+        self.edge_ok = self._edge_possible()
+
+    def _edge_possible(self):
+        """The online voice needs ffmpeg to decode it; without it go straight to the offline voice."""
+        if self.engine != "edge":
+            return False
+        if shutil.which("ffmpeg") is None:
+            log.warning("ffmpeg not found: using the offline voice (install ffmpeg for the online voice)")
+            return False
+        return True
 
     # ------------------------------------------------------------ public
     def say(self, text):
@@ -261,14 +290,18 @@ class Speaker:
 
     def say_stream(self, pieces, on_text=None):
         """Speak text pieces as they arrive (e.g. sentences while the AI is still writing), as one
-        continuous, gapless take. on_text(full_text_so_far) is called for each new piece."""
-        self.playing.clear()
+        continuous, gapless take. on_text(full_text_so_far) is called for each new piece.
+        stop() cancels it at any point, including while the AI is still thinking."""
+        me = threading.Event()  # this utterance's own "stop" flag: a later call can't wipe it
+        self._active.add(me)
         texts, src = [], queue.Queue()
         online = self.edge_ok
 
         def produce():
             try:
                 for piece in pieces:
+                    if me.is_set():
+                        break
                     t = _speakable(piece or "")
                     if not t:
                         continue
@@ -277,46 +310,71 @@ class Speaker:
                     if on_text:
                         on_text(" ".join(texts))
                     src.put(t)
+            except Exception:  # noqa: BLE001 — never die silently
+                log.exception("reply failed while speaking")
             finally:
+                if me.is_set() and hasattr(pieces, "close"):
+                    pieces.close()  # interrupted: stop the AI writing the rest
                 src.put(None)
 
         producer = threading.Thread(target=produce, daemon=True)
         producer.start()
-        first = src.get()  # wait for the first piece BEFORE taking the lock (tools may still be asking questions)
-        if first is None:
-            return
-        with self.lock:
-            self.stop_event.clear()
-            if online:
-                def source():
-                    item = first
-                    while item is not None:
-                        for q in self._start(item):
-                            yield q
-                        item = src.get()
+
+        def fallback():  # offline voices, piece by piece as they're written
+            i = 0
+            while not me.is_set():
+                if i < len(texts):
+                    self._play_fallback(texts[i])
+                    i += 1
+                elif producer.is_alive():
+                    time.sleep(0.05)
+                else:
+                    break
+
+        try:
+            first = src.get()  # wait for the first piece BEFORE taking the lock (tools may still be asking questions)
+            if first is None or me.is_set():
+                return
+            with self.lock:
+                if me.is_set():
+                    return
+                self.stop_event.clear()
+                self.playing.clear()
                 try:
-                    self._play_queues(source())
-                    return
-                except Exception as e:  # noqa: BLE001 — offline or service hiccup
-                    self._online_failed(e)
-                    producer.join()  # speak whatever is left with the offline voice
-                    if not self.stop_event.is_set():
-                        self._play_fallback(" ".join(texts))
-                    return
-            item = first
-            while item is not None and not self.stop_event.is_set():
-                self._play_fallback(item)
-                item = src.get()
+                    if online:
+                        chunks = queue.Queue()
+
+                        def prefetch():  # start each piece's download as soon as it's written: no gaps
+                            item = first
+                            while item is not None and not me.is_set():
+                                for q in self._start(item):
+                                    chunks.put(q)
+                                item = src.get()
+                            chunks.put(None)
+
+                        threading.Thread(target=prefetch, daemon=True).start()
+                        try:
+                            self._play_queues(iter(chunks.get, None))
+                            return
+                        except Exception as e:  # noqa: BLE001 — offline or service hiccup
+                            self._online_failed(e)
+                    fallback()
+                finally:
+                    self.playing.clear()
+        finally:
+            self._active.discard(me)
+            if me.is_set():
+                producer.join(timeout=3)  # let the cancelled reply close before the next one starts
 
     def stop(self):
+        for ev in list(self._active):
+            ev.set()
         self.stop_event.set()
+        # The playing thread notices within ~50 ms and stops its own audio stream. Stopping a
+        # stream from another thread can deadlock macOS's audio system, so we never do that here.
         try:
-            import sounddevice as sd
-            sd.stop()
-            if self.out is not None:
-                self.out.abort()  # cut the online voice off immediately
             if self.dec is not None:
-                self.dec.kill()
+                self.dec.kill()  # end the decoder so the playing thread isn't waiting on it
         except Exception:  # noqa: BLE001
             pass
         if self.proc:

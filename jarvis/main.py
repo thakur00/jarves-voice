@@ -85,6 +85,7 @@ class Jarvis:
         self.spotter = WakeSpotter({**cfg["wake"], "vad_aggressiveness": cfg["stt"]["vad_aggressiveness"]}) \
             if cfg["wake"].get("backup_spotter", True) else None
         self.brain = Brain(cfg)
+        threading.Thread(target=self.brain.warm, daemon=True).start()  # load the AI while booting
         self.confirming = False
         self.mic = Mic()
         tools.ctx.speak = self.say
@@ -141,6 +142,7 @@ class Jarvis:
             if interrupted or not sp.playing.is_set():
                 continue
             if self.orb.clicked.is_set() or (block is not None and self.wake.detect(block)):
+                self.brain.cancel.set()
                 sp.stop()
                 interrupted = True
         t.join()
@@ -194,10 +196,17 @@ class Jarvis:
             t0 = time.time()
 
             def pieces():
-                for i, piece in enumerate(self.brain.respond(text)):
-                    if i == 0:
-                        log.info("timing: first words ready %.1fs after hearing", time.time() - t0)
-                    yield piece
+                reply = self.brain.respond(text)
+                try:
+                    for i, piece in enumerate(reply):
+                        if i == 0:
+                            log.info("timing: first words ready %.1fs after hearing", time.time() - t0)
+                        yield piece
+                except Exception:  # noqa: BLE001 — say so instead of going silent
+                    log.exception("reply failed")
+                    yield "माफ़ कीजिए, कुछ गड़बड़ हो गई।" if DEVANAGARI.search(text) else "Apologies, something went wrong there."
+                finally:
+                    reply.close()
             interrupted = self.speak_stream(pieces())
             if interrupted:
                 chime()

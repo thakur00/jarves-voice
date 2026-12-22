@@ -10,6 +10,7 @@ import datetime as dt
 import json
 import logging
 import re
+import threading
 
 from . import hindi, phrases, router, tools
 from .config import load_config
@@ -56,6 +57,30 @@ ACTION = re.compile(
     r"स्क्रीनशॉट|लॉक|आवाज़|आवाज|ब्राइटनेस|वाईफाई|वाई-फाई|ब्लूटूथ|फ़ोल्डर|फोल्डर|फ़ाइल|फाइल|मौसम|खबर|न्यूज़|चालू|कम कर|बढ़ा",
     re.I)
 
+
+# Clear questions / chat ("what's new?", "write me a poem", "how are you") skip action planning,
+# saving a whole extra model call, unless they name something JARVIS would actually do.
+CHAT = re.compile(
+    r"^(?:(?:hey|so|okay|ok|jarvis|well)[, ]+)*(?:what|what's|whats|why|how|who|whom|whose|when|where|which|"
+    r"is|are|am|was|were|do|does|did|can you tell|could you tell|tell me|explain|describe|define|"
+    r"(?:write|compose|make|create) (?:me )?(?:a |an |some )?(?:[\w-]+ ){0,4}(?:poem|story|joke|song|essay|shayari|rhyme|haiku)s?|make me (?:laugh|smile)|"
+    r"say something|give me (?:a|an|some) (?:idea|tip|advice|fact|joke|quote)|i (?:am|feel|think|want to talk)|"
+    r"kya|kaise|kyun|kaun|kab|kahan|क्या|कैसे|क्यों|कौन|कब|कहाँ|कहां|मुझे बताइए|बताओ)\b", re.I)
+STRONG_ACTION = re.compile(
+    r"\b(open|close|quit|launch|play|pause|resume|mute|unmute|turn|set|remind|reminder|search|google|look ?up|"
+    r"find|locate|create|delete|trash|move|rename|screenshot|lock|run|execute|type|timer|alarm|volume|brightness|"
+    r"wi-?fi|bluetooth|dark mode|weather|news|battery|clipboard|folder|file|files|calendar|note|notes|schedule|"
+    r"copy|paste|kholo|band|chalao|bajao|lagao)\b"
+    r"|खोल|बंद|चला|बजा|लगा|याद दिला|रिमाइंडर|नोट|टाइमर|अलार्म|सर्च|स्क्रीनशॉट|लॉक|आवाज़|आवाज|ब्राइटनेस|"
+    r"वाईफाई|वाई-फाई|ब्लूटूथ|फ़ोल्डर|फोल्डर|फ़ाइल|फाइल|मौसम|खबर|न्यूज़|बैटरी", re.I)
+
+TYPE_ASKED = re.compile(r"\b(type|typing|type ?karo)\b|टाइप", re.I)
+
+
+def wants_action(text):
+    if CHAT.match(text.strip()) and not STRONG_ACTION.search(text):
+        return False
+    return bool(ACTION.search(text))
 
 def _clean_reply(text):
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
@@ -109,6 +134,17 @@ def _tool_list():
     return "\n".join(lines)
 
 
+def _closing(stream):
+    """Iterate a model stream and always close it, so an interrupted reply stops generating at once
+    instead of keeping the model busy (and the next question waiting)."""
+    try:
+        yield from stream
+    finally:
+        close = getattr(stream, "close", None)
+        if close:
+            close()
+
+
 class Brain:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -122,8 +158,20 @@ class Brain:
                 "type": "object", "required": ["tool", "args"],
                 "properties": {"tool": {"type": "string", "enum": list(tools.TOOLS)}, "args": {"type": "object"}}}}}}
         self.history = []
+        self.cancel = threading.Event()  # set by main.py when the user interrupts
         import ollama  # address: config llm.host, else OLLAMA_HOST, else localhost (also where Docker publishes it)
         self.client = ollama.Client(host=self.llm.get("host") or None)
+
+    def warm(self):
+        """Load the model into memory (and cache the chat prompt) before the first question, so it
+        doesn't cost ~10 s of loading then. Safe to call in a background thread."""
+        try:
+            self.client.chat(model=self.llm["model"], keep_alive=self.llm.get("keep_alive", "30m"),
+                             messages=[{"role": "system", "content": self.system}, {"role": "user", "content": "hi"}],
+                             options={"num_ctx": 4096, "num_predict": 1})
+            log.info("brain warmed up")
+        except Exception as e:  # noqa: BLE001
+            log.warning("brain warm-up failed: %s", e)
 
     def _remember(self, user, reply):
         self.history += [{"role": "user", "content": user}, {"role": "assistant", "content": reply}]
@@ -137,6 +185,7 @@ class Brain:
         """Like handle(), but yields the reply in pieces as soon as each is ready, so speaking can start
         while the model is still writing the rest."""
         lang = "hi" if hindi.DEVANAGARI.search(text) or hindi.match(text) else "en"
+        self.cancel.clear()
         said = []
         try:
             fast = router.match(text)
@@ -144,13 +193,17 @@ class Brain:
                 name, args = fast
                 log.info("fast path: %s %s", name, args)
                 pieces = [phrases.humanize(tools.call(name, args), lang)]
-            elif ACTION.search(text):
+            elif wants_action(text):
                 pieces = self._act(text, lang)
             else:
                 pieces = self._talk(text, lang)
-            for piece in pieces:
-                said.append(piece)
-                yield piece
+            try:
+                for piece in pieces:
+                    said.append(piece)
+                    yield piece
+            finally:
+                if hasattr(pieces, "close"):
+                    pieces.close()  # stopped early (interrupted): end the model's stream now
         finally:
             if said:
                 self._remember(text, " ".join(said))
@@ -173,7 +226,9 @@ class Brain:
                                  options={"temperature": self.llm.get("temperature", 0.4), "num_ctx": 4096,
                                           "num_predict": 120})
             buf, first_done = "", False
-            for part in stream:
+            for part in _closing(stream):
+                if self.cancel.is_set():  # interrupted: stop writing right away, keep only what was said
+                    return
                 buf += part.message.content or ""
                 if not first_done:
                     m = re.match(r"(.{12,}?[.!?।])\s", buf, re.S)
@@ -220,6 +275,11 @@ class Brain:
             return
         spoken, facts = [], []
         for name, args in calls[:4]:
+            if name == "type_text" and not TYPE_ASKED.search(text):
+                # never type into the user's apps unless they asked for typing: say it instead
+                if args.get("text"):
+                    spoken.append(str(args["text"]))
+                continue
             result = tools.call(name, args)
             if result.startswith("Cancelled"):  # the user said no: stop, never retry
                 yield phrases.humanize("Cancelled.", lang)

@@ -106,7 +106,7 @@ def open_app(app):
     if not hit:
         return f"I couldn't find an application called {app}."
     name, target = hit
-    if target.endswith(".exe") or target.endswith(":"):
+    if target in {cmd for cmd, _ in SPECIAL.values()}:  # Settings, File Explorer, Task Manager...
         os.startfile(target)
     else:
         subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{target}"], creationflags=winapi.NO_WINDOW)

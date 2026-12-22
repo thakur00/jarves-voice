@@ -84,8 +84,18 @@ docker compose down                                                            #
 **Troubleshooting**
 - *Can't hear you:* Settings → Privacy & security → Microphone → turn on "Let desktop apps access your microphone".
 - *"My thinking engine isn't running":* open Docker Desktop and wait until it says running.
-- *Slow replies:* Docker's Linux VM (WSL 2) gets half your RAM by default; the brain needs about 4 GB of it.
-  On an 8 GB laptop close heavy apps. An NVIDIA GPU (see above) makes replies several times faster.
+- *Slow replies or the brain keeps restarting:* Docker's Linux VM (WSL 2) gets only half your RAM by default,
+  and the brain needs about 4 GB of it. On an 8 GB laptop, create `C:\Users\<you>\.wslconfig` containing
+
+  ```ini
+  [wsl2]
+  memory=6GB
+  ```
+
+  then run `wsl --shutdown` and reopen Docker Desktop. Close heavy apps while using JARVIS.
+  Still too slow? Use the smaller brain: set `MODEL: gemma3:1b` in `docker-compose.yml` and `llm.model: "gemma3:1b"`
+  in `config.yaml`, then `docker compose up -d --build` (faster, but weaker Hindi).
+  An NVIDIA GPU (see above) makes replies several times faster.
 - Speech-to-text uses an NVIDIA GPU automatically if there is one, otherwise the CPU (`stt.device: auto`).
 
 ## The orb
